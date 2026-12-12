@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>La schtothèque — Liste Globale</title>
+  <link rel="icon" type="image/png" href="./favicon.png" />
   <style>
     /* ======================================================================
        PALETTES DE COULEURS : THÈME CLAIR (BENTO) & THÈME SOMBRE (NUIT VIOLETTE)
@@ -808,7 +809,7 @@
         </select>
 
         <select id="statusFilter" class="filter-select" aria-label="Filtrer par statut d'acquisition">
-          <option value="all" selected>Acquis &amp; manquants</option>
+          <option value="all" selected>Tous (acquis &amp; manquants)</option>
           <option value="owned">Acquis</option>
           <option value="missing">Manquants</option>
         </select>
@@ -818,7 +819,7 @@
         </select>
 
         <select id="metaFilter" class="filter-select" aria-label="Filtrer par auteur·ice ou réalisateur·ice">
-          <option value="">Auteur·ices / réalisateur·ices</option>
+          <option value="">Tous·tes les auteur·ice·s / réalisateur·ice·s</option>
         </select>
       </div>
     </header>
@@ -835,6 +836,9 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    // Remplace par l'URL /exec de ton déploiement Google Apps Script
+    const API_URL = 'TON_URL_WEB_APP_EXEC';
+
     const DEFAULT_THEME = 'light';
     const DEFAULT_LAYOUT = 'top';
     const STORAGE_KEY = 'ma_collection_ui_v3';
@@ -855,6 +859,19 @@
       type: '',
       meta: ''
     };
+
+    function apiGet(queryParams) {
+      const qs = new URLSearchParams(queryParams).toString();
+      return fetch(`${API_URL}?${qs}`, { method: 'GET' })
+        .then(res => {
+          if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(data => {
+          if (data && data.error) throw new Error(data.error);
+          return data;
+        });
+    }
 
     function isMobileViewport() {
       return window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
@@ -943,8 +960,8 @@
       document.getElementById('itemsContainer').innerHTML =
         '<div class="empty-state">Chargement en cours...</div>';
 
-      google.script.run
-        .withSuccessHandler(data => {
+      apiGet({ action: 'data', collection: state.activeCollection })
+        .then(data => {
           state.collections = data.collections || [];
           state.types = data.types || [];
           state.activeCollection = data.activeCollection || '__ALL__';
@@ -957,11 +974,10 @@
           updateStatsPills();
           renderView();
         })
-        .withFailureHandler(err => {
+        .catch(err => {
           document.getElementById('itemsContainer').innerHTML =
             `<div class="empty-state">Erreur : ${escapeHtml(err.message || err)}</div>`;
-        })
-        .getCollectionData(state.activeCollection);
+        });
     }
 
     function renderCollectionSelect() {
@@ -987,7 +1003,7 @@
 
     function renderMetaOptions(filters) {
       const select = document.getElementById('metaFilter');
-      select.innerHTML = '<option value="">Auteur·ices / Réalisateur·ices</option>';
+      select.innerHTML = '<option value="">Tous·tes les auteur·ice·s / réalisateur·ice·s</option>';
       filters.forEach(name => {
         const opt = document.createElement('option');
         opt.value = name;
@@ -1102,8 +1118,15 @@
     function hydrateMissingCovers(items) {
       items.forEach(item => {
         if (item.customCover) return;
-        google.script.run
-          .withSuccessHandler(url => {
+        apiGet({
+          action: 'cover',
+          kind: item.kind || '',
+          title: item.title || '',
+          meta: item.meta || '',
+          collection: item.collection || ''
+        })
+          .then(res => {
+            const url = res && res.url;
             if (!url) return;
             item.customCover = url;
             const card = document.querySelector(`.card[data-row="${item.rowIndex}"] .cover-box`);
@@ -1120,7 +1143,7 @@
             img.referrerPolicy = 'no-referrer';
             card.appendChild(img);
           })
-          .fetchCoverUrl(item.kind, item.title, item.meta, item.collection);
+          .catch(() => {});
       });
     }
 
@@ -1132,8 +1155,12 @@
 
     function handleToggle(rowIndex, nextOwned, btnEl) {
       btnEl.disabled = true;
-      google.script.run
-        .withSuccessHandler(() => {
+      apiGet({
+        action: 'toggle',
+        rowIndex: String(rowIndex),
+        owned: String(nextOwned)
+      })
+        .then(() => {
           const target = state.items.find(it => it.rowIndex === rowIndex);
           if (target) {
             const prev = target.owned;
@@ -1147,11 +1174,10 @@
           renderView();
           showToast(nextOwned ? 'Marqué comme acquis (Liste Globale)' : 'Retiré des acquis (Liste Globale)');
         })
-        .withFailureHandler(() => {
+        .catch(() => {
           btnEl.disabled = false;
           showToast('Erreur lors de la mise à jour');
-        })
-        .toggleOwnedStatus(rowIndex, nextOwned);
+        });
     }
 
     document.querySelectorAll('[data-theme-val]').forEach(btn => {
